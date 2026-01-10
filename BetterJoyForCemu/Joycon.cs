@@ -402,23 +402,23 @@ namespace BetterJoyForCemu {
                     PadMacAddress = new PhysicalAddress(new byte[] { a[9], a[8], a[7], a[6], a[5], a[4] });
                 }
 
-                // USB Pairing
+                // USB Pairing - Increased timeouts for reliability
                 a = Enumerable.Repeat((byte)0, 64).ToArray();
                 a[0] = 0x80; a[1] = 0x2; // Handshake
                 HIDapi.hid_write(handle, a, new UIntPtr(2));
-                HIDapi.hid_read_timeout(handle, a, new UIntPtr(64), 100);
+                HIDapi.hid_read_timeout(handle, a, new UIntPtr(64), 200);
 
                 a[0] = 0x80; a[1] = 0x3; // 3Mbit baud rate
                 HIDapi.hid_write(handle, a, new UIntPtr(2));
-                HIDapi.hid_read_timeout(handle, a, new UIntPtr(64), 100);
+                HIDapi.hid_read_timeout(handle, a, new UIntPtr(64), 200);
 
                 a[0] = 0x80; a[1] = 0x2; // Handshake at new baud rate
                 HIDapi.hid_write(handle, a, new UIntPtr(2));
-                HIDapi.hid_read_timeout(handle, a, new UIntPtr(64), 100);
+                HIDapi.hid_read_timeout(handle, a, new UIntPtr(64), 200);
 
                 a[0] = 0x80; a[1] = 0x4; // Prevent HID timeout
-                HIDapi.hid_write(handle, a, new UIntPtr(2)); // doesn't actually prevent timout...
-                HIDapi.hid_read_timeout(handle, a, new UIntPtr(64), 100);
+                HIDapi.hid_write(handle, a, new UIntPtr(2));
+                HIDapi.hid_read_timeout(handle, a, new UIntPtr(64), 200);
 
             }
             dump_calibration_data();
@@ -551,12 +551,17 @@ namespace BetterJoyForCemu {
         }
 
         private byte ts_en;
+        private int consecutiveReadFailures = 0;
+        private const int MaxConsecutiveFailures = 50; // Allow more failures before dropping
+        
         private int ReceiveRaw() {
             if (handle == IntPtr.Zero) return -2;
             byte[] raw_buf = new byte[report_len];
-            int ret = HIDapi.hid_read_timeout(handle, raw_buf, new UIntPtr(report_len), 5);
+            // Increased timeout from 5ms to 100ms for Bluetooth stability
+            int ret = HIDapi.hid_read_timeout(handle, raw_buf, new UIntPtr(report_len), 100);
 
             if (ret > 0) {
+                consecutiveReadFailures = 0; // Reset failure counter on success
                 // Process packets as soon as they come
                 for (int n = 0; n < 3; n++) {
                     ExtractIMUValues(raw_buf, n);
@@ -605,6 +610,17 @@ namespace BetterJoyForCemu {
                 }
                 ts_en = raw_buf[1];
                 DebugPrint(string.Format("Enqueue. Bytes read: {0:D}. Timestamp: {1:X2}", ret, raw_buf[1]), DebugType.THREADING);
+            } else if (ret == 0) {
+                // Timeout - normal for Bluetooth, don't count as error
+                return ret;
+            } else {
+                // Actual read error
+                consecutiveReadFailures++;
+                if (consecutiveReadFailures >= MaxConsecutiveFailures) {
+                    DebugPrint($"Too many consecutive read failures ({consecutiveReadFailures}), marking as dropped", DebugType.COMMS);
+                    state = state_.DROPPED;
+                    return -1;
+                }
             }
             return ret;
         }
@@ -869,15 +885,21 @@ namespace BetterJoyForCemu {
         private void Poll() {
             stop_polling = false;
             int attempts = 0;
+            int idleCounter = 0;
+            const int KeepAliveInterval = 100; // Send keep-alive every 100 iterations (~1.5s)
+            
             while (!stop_polling & state > state_.NO_JOYCONS) {
                 if (rumble_obj.queue.Count > 0) {
                     SendRumble(rumble_obj.GetData());
+                    idleCounter = 0; // Reset idle counter on activity
                 }
+                
                 int a = ReceiveRaw();
 
                 if (a > 0 && state > state_.DROPPED) {
                     state = state_.IMU_DATA_OK;
                     attempts = 0;
+                    idleCounter = 0; // Reset idle counter on successful read
                 } else if (attempts > 240) {
                     state = state_.DROPPED;
                     form.AppendTextBox("Dropped.\r\n");
@@ -886,12 +908,23 @@ namespace BetterJoyForCemu {
                     break;
                 } else if (a < 0) {
                     // An error on read.
-                    //form.AppendTextBox("Pause 5ms");
                     Thread.Sleep((Int32)5);
                     ++attempts;
                 } else if (a == 0) {
                     // The non-blocking read timed out. No need to sleep.
-                    // No need to increase attempts because it's not an error.
+                    // But send keep-alive if idle too long
+                    idleCounter++;
+                    if (idleCounter >= KeepAliveInterval) {
+                        // Send minimal rumble data as keep-alive (doesn't actually rumble)
+                        try {
+                            byte[] keepAlive = { 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40 };
+                            SendRumble(keepAlive);
+                            DebugPrint("Keep-alive sent", DebugType.COMMS);
+                        } catch {
+                            // Ignore keep-alive errors
+                        }
+                        idleCounter = 0;
+                    }
                 }
             }
         }
@@ -1164,7 +1197,14 @@ namespace BetterJoyForCemu {
             else ++global_count;
             Array.Copy(buf, 0, buf_, 2, 8);
             PrintArray(buf_, DebugType.RUMBLE, format: "Rumble data sent: {0:S}");
-            HIDapi.hid_write(handle, buf_, new UIntPtr(report_len));
+            
+            // Retry write on failure
+            int writeResult = HIDapi.hid_write(handle, buf_, new UIntPtr(report_len));
+            if (writeResult < 0) {
+                DebugPrint("Rumble write failed, retrying...", DebugType.COMMS);
+                System.Threading.Thread.Sleep(10);
+                HIDapi.hid_write(handle, buf_, new UIntPtr(report_len));
+            }
         }
 
         private byte[] Subcommand(byte sc, byte[] buf, uint len, bool print = true) {
@@ -1178,14 +1218,42 @@ namespace BetterJoyForCemu {
             if (global_count == 0xf) global_count = 0;
             else ++global_count;
             if (print) { PrintArray(buf_, DebugType.COMMS, len, 11, "Subcommand 0x" + string.Format("{0:X2}", sc) + " sent. Data: 0x{0:S}"); };
-            HIDapi.hid_write(handle, buf_, new UIntPtr(len + 11));
+            
+            // Retry write with error checking
+            int writeAttempts = 0;
+            int writeResult = -1;
+            while (writeAttempts < 3 && writeResult < 0) {
+                writeResult = HIDapi.hid_write(handle, buf_, new UIntPtr(len + 11));
+                if (writeResult < 0) {
+                    DebugPrint($"Subcommand write attempt {writeAttempts + 1} failed", DebugType.COMMS);
+                    System.Threading.Thread.Sleep(20 * (writeAttempts + 1)); // Exponential backoff
+                }
+                writeAttempts++;
+            }
+            
+            if (writeResult < 0) {
+                DebugPrint("Subcommand write failed after retries", DebugType.COMMS);
+                return response;
+            }
+            
+            // Increased retries and timeout for Bluetooth stability
             int tries = 0;
             do {
-                int res = HIDapi.hid_read_timeout(handle, response, new UIntPtr(report_len), 100);
-                if (res < 1) DebugPrint("No response.", DebugType.COMMS);
-                else if (print) { PrintArray(response, DebugType.COMMS, report_len - 1, 1, "Response ID 0x" + string.Format("{0:X2}", response[0]) + ". Data: 0x{0:S}"); }
+                int res = HIDapi.hid_read_timeout(handle, response, new UIntPtr(report_len), 200); // Increased from 100ms to 200ms
+                if (res < 1) {
+                    if (tries > 0 && tries % 5 == 0) {
+                        DebugPrint($"No response after {tries} tries, retrying...", DebugType.COMMS);
+                    }
+                } else if (print) { 
+                    PrintArray(response, DebugType.COMMS, report_len - 1, 1, "Response ID 0x" + string.Format("{0:X2}", response[0]) + ". Data: 0x{0:S}"); 
+                }
                 tries++;
-            } while (tries < 10 && response[0] != 0x21 && response[14] != sc);
+                
+                // Small delay between retries to avoid flooding
+                if (response[0] != 0x21 || response[14] != sc) {
+                    System.Threading.Thread.Sleep(10);
+                }
+            } while (tries < 20 && response[0] != 0x21 && response[14] != sc); // Increased from 10 to 20 tries
 
             return response;
         }

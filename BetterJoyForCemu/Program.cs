@@ -34,6 +34,9 @@ namespace BetterJoyForCemu {
 
         public ConcurrentList<Joycon> j { get; private set; } // Array of all connected Joy-Cons
         static JoyconManager instance;
+        
+        // Auto-reconnect feature
+        private BluetoothReconnect bluetoothReconnect;
 
         public MainForm form;
 
@@ -53,6 +56,11 @@ namespace BetterJoyForCemu {
             controllerCheck = new System.Timers.Timer(2000); // check for new controllers every 2 seconds
             controllerCheck.Elapsed += CheckForNewControllersTime;
             controllerCheck.Start();
+            
+            // Initialize Bluetooth reconnect if enabled
+            if (Config.Value("AutoReconnect").ToLower() == "true") {
+                bluetoothReconnect = new BluetoothReconnect(this);
+            }
         }
 
         bool ControllerAlreadyAdded(string path) {
@@ -68,6 +76,11 @@ namespace BetterJoyForCemu {
                 if (joycon.state == Joycon.state_.DROPPED) {
                     if (joycon.other != null)
                         joycon.other.other = null; // The other of the other is the joycon itself
+
+                    // Register for auto-reconnect before detaching
+                    if (bluetoothReconnect != null) {
+                        bluetoothReconnect.RegisterController(joycon);
+                    }
 
                     joycon.Detach(true);
                     rem.Add(joycon);
@@ -250,6 +263,11 @@ namespace BetterJoyForCemu {
                         // could not parse mac address
                     }
                     j[j.Count - 1].PadMacAddress = new PhysicalAddress(mac);
+
+                    // Remove from auto-reconnect queue since we found it again
+                    if (bluetoothReconnect != null) {
+                        bluetoothReconnect.RemoveController(enumerate.serial_number);
+                    }
                 }
 
                 ptr = enumerate.next;
@@ -343,6 +361,9 @@ namespace BetterJoyForCemu {
                     v.out_ds4.Disconnect();
                 }
             }
+
+            // Shutdown auto-reconnect
+            bluetoothReconnect?.Shutdown();
 
             controllerCheck.Stop();
             HIDapi.hid_exit();
