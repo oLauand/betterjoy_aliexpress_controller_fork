@@ -55,7 +55,7 @@ namespace BetterJoyForCemu {
         }
 
         public void Start() {
-            controllerCheck = new System.Timers.Timer(2000); // check for new controllers every 2 seconds
+            controllerCheck = new System.Timers.Timer(1000); // check for new / returning controllers every second
             controllerCheck.Elapsed += CheckForNewControllersTime;
             controllerCheck.Start();
             
@@ -377,7 +377,8 @@ namespace BetterJoyForCemu {
 
     class Program {
         public static PhysicalAddress btMAC = new PhysicalAddress(new byte[] { 0, 0, 0, 0, 0, 0 });
-        public static UdpServer server;
+        public static UdpServer server;  // motion for players 1-4 (Port)
+        public static UdpServer server2; // motion for players 5-8 (Port + 1)
 
         public static ViGEmClient emClient;
 
@@ -467,6 +468,10 @@ namespace BetterJoyForCemu {
 
             server.Start(IPAddress.Parse(ConfigurationManager.AppSettings["IP"]), Int32.Parse(ConfigurationManager.AppSettings["Port"]));
 
+            server2 = new UdpServer(mgr.j, 4);
+            server2.form = form;
+            server2.Start(IPAddress.Parse(ConfigurationManager.AppSettings["IP"]), Int32.Parse(ConfigurationManager.AppSettings["Port"]) + 1);
+
             // Capture keyboard + mouse events for binding's sake
             keyboard = WindowsInput.Capture.Global.KeyboardAsync();
             keyboard.KeyEvent += Keyboard_KeyEvent;
@@ -539,6 +544,7 @@ namespace BetterJoyForCemu {
 
             keyboard.Dispose(); mouse.Dispose();
             server.Stop();
+            server2?.Stop();
             mgr.OnApplicationQuit();
         }
 

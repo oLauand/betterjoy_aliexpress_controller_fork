@@ -1,4 +1,5 @@
-﻿using System;
+﻿using System.Linq;
+using System;
 using System.Collections.Generic;
 using System.Configuration;
 using System.Net;
@@ -14,11 +15,28 @@ namespace BetterJoyForCemu {
         private byte[] recvBuffer = new byte[1024];
 
         IList<Joycon> controllers;
+        // The DSU (cemuhook) protocol has 4 pad slots per server. Server 1 serves players 1-4, server 2 (next port) 5-8,
+        // so gyro works for every player: in the emulator add both servers (e.g. 127.0.0.1:26760 and :26761).
+        private readonly int firstPad;
 
         public MainForm form;
 
-        public UdpServer(IList<Joycon> p) {
+        public UdpServer(IList<Joycon> p, int firstPadId = 0) {
             controllers = p;
+            firstPad = firstPadId;
+        }
+
+        /// <summary>This server's slot (0-3) for a controller, or -1 when another server serves it.</summary>
+        private int SlotOf(Joycon j) {
+            int slot = j.PadId - firstPad;
+            return slot >= 0 && slot <= 3 ? slot : -1;
+        }
+
+        private Joycon ControllerInSlot(int slot) {
+            foreach (Joycon j in controllers.ToArray()) {
+                if (SlotOf(j) == slot) return j;
+            }
+            return null;
         }
 
         enum MessageType {
@@ -182,18 +200,24 @@ namespace BetterJoyForCemu {
                     byte[] outputData = new byte[16];
                     for (byte i = 0; i < numPadRequests; i++) {
                         byte currRequest = localMsg[requestsIdx + i];
-                        var padData = controllers[i];//controllers[currRequest];
-
+                        // The slot asked for, not the i-th entry of the list (that broke as soon as players were not in order).
+                        var padData = ControllerInSlot(currRequest);
+                        Array.Clear(outputData, 0, outputData.Length);
                         int outIdx = 0;
                         Array.Copy(BitConverter.GetBytes((uint)MessageType.DSUS_PortInfo), 0, outputData, outIdx, 4);
                         outIdx += 4;
+                        if (padData == null) { // empty slot: "not connected"
+                            outputData[outIdx] = currRequest;
+                            SendPacket(clientEP, outputData, 1001);
+                            continue;
+                        }
 
-                        outputData[outIdx++] = (byte)padData.PadId;
+                        outputData[outIdx++] = (byte)SlotOf(padData);
                         outputData[outIdx++] = (byte)padData.constate;
                         outputData[outIdx++] = (byte)padData.model;
                         outputData[outIdx++] = (byte)padData.connection;
 
-                        var addressBytes = padData.PadMacAddress.GetAddressBytes();
+                        var addressBytes = padData.PadMacAddress?.GetAddressBytes() ?? new byte[0];
                         if (addressBytes.Length == 6) {
                             outputData[outIdx++] = addressBytes[0];
                             outputData[outIdx++] = addressBytes[1];
@@ -418,6 +442,9 @@ namespace BetterJoyForCemu {
         public void NewReportIncoming(Joycon hidReport) {
             if (!running)
                 return;
+            int slot = SlotOf(hidReport);
+            if (slot < 0)
+                return; // served by the other server
 
             var clientsList = new List<IPEndPoint>();
             var now = DateTime.UtcNow;
@@ -429,8 +456,7 @@ namespace BetterJoyForCemu {
 
                     if ((now - cl.Value.AllPadsTime).TotalSeconds < TimeoutLimit)
                         clientsList.Add(cl.Key);
-                    else if ((hidReport.PadId >= 0 && hidReport.PadId <= 3) &&
-                             (now - cl.Value.PadIdsTime[(byte)hidReport.PadId]).TotalSeconds < TimeoutLimit)
+                    else if ((now - cl.Value.PadIdsTime[slot]).TotalSeconds < TimeoutLimit)
                         clientsList.Add(cl.Key);
                     else if (cl.Value.PadMacsTime.ContainsKey(hidReport.PadMacAddress) &&
                              (now - cl.Value.PadMacsTime[hidReport.PadMacAddress]).TotalSeconds < TimeoutLimit)
@@ -475,12 +501,13 @@ namespace BetterJoyForCemu {
             Array.Copy(BitConverter.GetBytes((uint)MessageType.DSUS_PadDataRsp), 0, outputData, outIdx, 4);
             outIdx += 4;
 
-            outputData[outIdx++] = (byte)hidReport.PadId;
+            outputData[outIdx++] = (byte)slot;
             outputData[outIdx++] = (byte)hidReport.constate;
             outputData[outIdx++] = (byte)hidReport.model;
             outputData[outIdx++] = (byte)hidReport.connection;
             {
-                byte[] padMac = hidReport.PadMacAddress.GetAddressBytes();
+                byte[] padMac = hidReport.PadMacAddress?.GetAddressBytes() ?? new byte[6];
+                if (padMac.Length != 6) padMac = new byte[6];
                 outputData[outIdx++] = padMac[0];
                 outputData[outIdx++] = padMac[1];
                 outputData[outIdx++] = padMac[2];

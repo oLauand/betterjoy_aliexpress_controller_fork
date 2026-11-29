@@ -1,0 +1,22 @@
+BetterJoy (Lauands Fork) - bis zu 8 Controller, stabile Verbindung, Gyro für alle
+==================================================================================
+Starten: BetterJoyForCemu.exe doppelklicken. Der ganze Ordner muss zusammenbleiben (die .exe braucht die .config,
+die DLLs und den Ordner x64). Einmalig vorher: Drivers\ViGEmBusSetup_x64.msi installieren, falls noch nicht geschehen.
+Deine alte BetterJoy-Version vorher schließen (es darf nur eine laufen).
+
+Neu gegenüber der alten Version:
+- Kein Neustart des Bluetooth-Dienstes / Adapters mehr, wenn ein Controller abbricht (das hat alle anderen mit getrennt).
+- Ein zurückkommender Controller wird jede Sekunde gesucht und automatisch wieder eingebunden.
+- Jeder Controller hat einen festen Spieler-Platz (1-8) und behält ihn nach einem Abbruch; keine doppelten Spielernummern.
+- Spieler-LEDs für 5-8 wie bei der Switch.
+- Pro Controller liest/schreibt nur eine Stelle gleichzeitig (vorher haben sich Abfragen gegenseitig Daten weggenommen).
+- Kein doppelter Scan mehr, wenn das Verbinden länger dauert.
+- Antworten des Controllers werden richtig zugeordnet (Start und Kalibrierung zuverlässiger).
+- Klon-Controller ohne gültige Kalibrierung bekommen Standardwerte (vorher: Gyro tot oder springend, Stick hängt).
+- Gyro für alle Spieler: Spieler 1-4 über 127.0.0.1:26760, Spieler 5-8 über 127.0.0.1:26761.
+  In Eden bei der Bewegungssteuerung (CemuhookUDP) beide Server eintragen.
+- Controller erscheinen als DualShock 4 (der Xbox-Modus von Windows kennt nur 4 Controller).
+  Für ein Spiel mit nur Xbox-Unterstützung: in BetterJoyForCemu.exe.config ShowAsXInput=true und ShowAsDS4=false.
+- Home lange drücken schaltet den Controller nicht mehr aus (HomeLongPowerOff=false).
+
+Nicht getestet: auf echter Hardware (Windows, Controller). Bei Problemen den Text aus dem BetterJoy-Fenster kopieren.

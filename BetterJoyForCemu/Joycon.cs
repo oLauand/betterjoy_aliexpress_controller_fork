@@ -591,8 +591,8 @@ namespace BetterJoyForCemu {
                     Timestamp += 5000; // 5ms difference
 
                     packetCounter++;
-                    if (Program.server != null)
-                        Program.server.NewReportIncoming(this);
+                    Program.server?.NewReportIncoming(this);
+                    Program.server2?.NewReportIncoming(this);
 
                     if (out_ds4 != null) {
                         try {
@@ -1267,6 +1267,46 @@ namespace BetterJoyForCemu {
             return response;
         }
 
+        /// <summary>
+        /// Clones often have no or broken calibration in flash: a sensitivity of 0 divides motion by zero (gyro shows nothing or
+        /// jumps), a stick centre of 0 or 0xFFF makes the stick stick to one side. Such values are replaced by the defaults
+        /// from the config (acc_sensiti, gyr_sensiti, stick_cal, stick2_cal), which are the values of a genuine controller.
+        /// </summary>
+        private void SanitizeCalibration() {
+            bool BadSens(short v) => v == 0 || v == -1 || Math.Abs((int)v) < 1000;
+            try {
+                if (BadSens(acc_sensiti[0]) || BadSens(acc_sensiti[1]) || BadSens(acc_sensiti[2])) {
+                    var t = ConfigurationManager.AppSettings["acc_sensiti"].Split(',').Select(x => short.Parse(x)).ToArray();
+                    acc_sensiti[0] = t[0]; acc_sensiti[1] = t[1]; acc_sensiti[2] = t[2];
+                    acc_neutral[0] = acc_neutral[1] = acc_neutral[2] = 0;
+                    form.AppendTextBox("No valid accelerometer calibration on this controller: using defaults.\r\n");
+                }
+                if (BadSens(gyr_sensiti[0]) || BadSens(gyr_sensiti[1]) || BadSens(gyr_sensiti[2])) {
+                    var t = ConfigurationManager.AppSettings["gyr_sensiti"].Split(',').Select(x => short.Parse(x)).ToArray();
+                    gyr_sensiti[0] = t[0]; gyr_sensiti[1] = t[1]; gyr_sensiti[2] = t[2];
+                    form.AppendTextBox("No valid gyro calibration on this controller: using defaults.\r\n");
+                }
+                for (int i = 0; i < 3; i++) {
+                    if (Math.Abs((int)gyr_neutral[i]) > 100) gyr_neutral[i] = 0; // implausible drift offset
+                }
+                bool BadStick(ushort[] c) => c[2] == 0 || c[2] >= 0xFFF || c[3] == 0 || c[3] >= 0xFFF || c[0] == 0 || c[1] == 0 || c[4] == 0 || c[5] == 0;
+                if (BadStick(stick_cal)) {
+                    var t = ConfigurationManager.AppSettings["stick_cal"].Split(',').Select(x => ushort.Parse(x.Substring(2), System.Globalization.NumberStyles.HexNumber)).ToArray();
+                    for (int i = 0; i < 6; i++) stick_cal[i] = t[i];
+                    form.AppendTextBox("No valid stick calibration: using defaults.\r\n");
+                }
+                if (deadzone == 0 || deadzone > 1000) deadzone = ushort.Parse(ConfigurationManager.AppSettings["deadzone"]);
+                if (isPro && (deadzone2 == 0 || deadzone2 > 1000)) deadzone2 = ushort.Parse(ConfigurationManager.AppSettings["deadzone2"]);
+                if (isPro && BadStick(stick2_cal)) {
+                    var t = ConfigurationManager.AppSettings["stick2_cal"].Split(',').Select(x => ushort.Parse(x.Substring(2), System.Globalization.NumberStyles.HexNumber)).ToArray();
+                    for (int i = 0; i < 6; i++) stick2_cal[i] = t[i];
+                    form.AppendTextBox("No valid right stick calibration: using defaults.\r\n");
+                }
+            } catch (Exception e) {
+                DebugPrint("Calibration check failed: " + e.Message, DebugType.COMMS);
+            }
+        }
+
         private void dump_calibration_data() {
             if (isSnes || is64 || thirdParty) {
                 short[] temp = (short[])ConfigurationManager.AppSettings["acc_sensiti"].Split(',').Select(s => short.Parse(s)).ToArray();
@@ -1383,20 +1423,29 @@ namespace BetterJoyForCemu {
 
                 PrintArray(gyr_neutral, len: 3, d: DebugType.IMU, format: "Factory gyro neutral position: {0:S}");
             }
+            SanitizeCalibration();
             HIDapi.hid_set_nonblocking(handle, 1);
         }
+
+        private bool lastSpiReadOk = true;
 
         private byte[] ReadSPI(byte addr1, byte addr2, uint len, bool print = false) {
             byte[] buf = { addr2, addr1, 0x00, 0x00, (byte)len };
             byte[] read_buf = new byte[len];
             byte[] buf_ = new byte[len + 20];
 
-            for (int i = 0; i < 100; ++i) {
+            // Some clones never answer flash reads: give up after ~4 s instead of 100 tries (minutes) and let
+            // SanitizeCalibration fill in defaults.
+            var sw = Stopwatch.StartNew();
+            lastSpiReadOk = false;
+            for (int i = 0; i < 20 && sw.ElapsedMilliseconds < 4000; ++i) {
                 buf_ = Subcommand(0x10, buf, 5, false);
                 if (buf_[15] == addr2 && buf_[16] == addr1) {
+                    lastSpiReadOk = true;
                     break;
                 }
             }
+            if (!lastSpiReadOk) return Enumerable.Repeat((byte)0xFF, (int)len).ToArray(); // reads as "no data"
             Array.Copy(buf_, 20, read_buf, 0, len);
             if (print) PrintArray(read_buf, DebugType.COMMS, len);
             return read_buf;
