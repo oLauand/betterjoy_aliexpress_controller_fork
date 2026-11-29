@@ -15,8 +15,12 @@ Neu gegenüber der alten Version:
 - Klon-Controller ohne gültige Kalibrierung bekommen Standardwerte (vorher: Gyro tot oder springend, Stick hängt).
 - Gyro für alle Spieler: Spieler 1-4 über 127.0.0.1:26760, Spieler 5-8 über 127.0.0.1:26761.
   In Eden bei der Bewegungssteuerung (CemuhookUDP) beide Server eintragen.
-- Controller erscheinen als DualShock 4 (der Xbox-Modus von Windows kennt nur 4 Controller).
-  Für ein Spiel mit nur Xbox-Unterstützung: in BetterJoyForCemu.exe.config ShowAsXInput=true und ShowAsDS4=false.
+- Controller erscheinen wie gewohnt als Xbox 360. Ab Spieler 5 als DualShock 4, weil Windows insgesamt nur 4 Xbox-Controller
+  kennt (sonst wären Spieler 5-8 unsichtbar). Einstellung: XboxPlayers in BetterJoyForCemu.exe.config.
+  Benutzt du zusätzlich deinen echten "Xbox 360"-AliExpress-Controller, belegt der selbst einen der 4 Plätze:
+  dann XboxPlayers auf 3 stellen.
+- Die Capture-/Screenshot-Taste löst kein Windows-Bildschirmfoto mehr aus (unter "Remap" wieder belegbar).
+  Achtung: Kopierst du eine alte "settings"-Datei aus deinem alten BetterJoy-Ordner hierher, gilt deren Belegung.
 - Home lange drücken schaltet den Controller nicht mehr aus (HomeLongPowerOff=false).
 
 Nicht getestet: auf echter Hardware (Windows, Controller). Bei Problemen den Text aus dem BetterJoy-Fenster kopieren.

@@ -18,7 +18,7 @@ namespace BetterJoyForCemu {
 				case "ProgressiveScan":
 					return "1";
 				case "capture":
-					return "key_" + ((int)WindowsInput.Events.KeyCode.PrintScreen);
+					return "0"; // was PrintScreen: the Capture button opened Windows' screenshot tool. Can still be set under "Remap".
 				case "reset_mouse":
 					return "joy_" + ((int)Joycon.Button.STICK);
 			}

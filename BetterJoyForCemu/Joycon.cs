@@ -313,6 +313,15 @@ namespace BetterJoyForCemu {
 
             connection = isUSB ? 0x01 : 0x02;
 
+            // Windows' XInput only sees 4 Xbox controllers in total (real ones count too). The first XboxPlayers players (default
+            // 4) stay Xbox 360 as configured; the others are shown as DualShock 4 so they do not vanish.
+            int xboxPlayers = 4;
+            int.TryParse(ConfigurationManager.AppSettings["XboxPlayers"] ?? "4", out xboxPlayers);
+            if (PadId >= xboxPlayers && showAsXInput) {
+                showAsXInput = false;
+                showAsDS4 = true;
+            }
+
             if (showAsXInput) {
                 out_xbox = new OutputControllerXbox360();
                 if (toRumble)
