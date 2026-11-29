@@ -281,7 +281,10 @@ namespace BetterJoyForCemu {
                 ptr = enumerate.next;
             }
 
-            if (foundNew) { // attempt to auto join-up joycons on connection
+            // Joy-Cons stay single (each its own player, held sideways) unless AutoJoinJoycons is true; click a Joy-Con's icon
+            // in the window to join or split a pair at any time.
+            bool autoJoin = (ConfigurationManager.AppSettings["AutoJoinJoycons"] ?? "false").ToLower() == "true";
+            if (foundNew && autoJoin) { // attempt to auto join-up joycons on connection
                 Joycon temp = null;
                 foreach (Joycon v in j) {
                     // Do not attach two controllers if they are either:

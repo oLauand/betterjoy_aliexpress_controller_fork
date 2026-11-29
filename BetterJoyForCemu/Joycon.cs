@@ -1261,10 +1261,11 @@ namespace BetterJoyForCemu {
             Interlocked.Exchange(ref lastWriteTicks, Stopwatch.GetTimestamp());
 
             // Wait for the reply to *this* subcommand (report 0x21 echoing its id). Input reports (0x30) arrive in between
-            // and are skipped. Some clones echo a wrong id: after a few tries any 0x21 reply is accepted. At most ~1 s.
+            // and are skipped. Some clones echo a wrong id: after a few tries any 0x21 reply is accepted. At most ~0.6 s
+            // (a genuine controller answers in ~20-50 ms).
             var sw = Stopwatch.StartNew();
             int tries = 0;
-            while (sw.ElapsedMilliseconds < 1000) {
+            while (sw.ElapsedMilliseconds < 600) {
                 int res = HIDapi.hid_read_timeout(handle, response, new UIntPtr(report_len), 100);
                 tries++;
                 if (res < 1) continue;
@@ -1437,24 +1438,31 @@ namespace BetterJoyForCemu {
         }
 
         private bool lastSpiReadOk = true;
+        private int spiFailures = 0; // after two flash reads with no answer, the controller cannot read flash: stop asking
 
         private byte[] ReadSPI(byte addr1, byte addr2, uint len, bool print = false) {
             byte[] buf = { addr2, addr1, 0x00, 0x00, (byte)len };
             byte[] read_buf = new byte[len];
             byte[] buf_ = new byte[len + 20];
 
-            // Some clones never answer flash reads: give up after ~4 s instead of 100 tries (minutes) and let
-            // SanitizeCalibration fill in defaults.
+            // Some clones never answer flash reads: give up after ~1.5 s instead of 100 tries (minutes), skip the remaining
+            // reads after two such failures, and let SanitizeCalibration fill in defaults. This kept clones from taking up
+            // to a minute to show up.
+            if (spiFailures >= 2) return Enumerable.Repeat((byte)0xFF, (int)len).ToArray();
             var sw = Stopwatch.StartNew();
             lastSpiReadOk = false;
-            for (int i = 0; i < 20 && sw.ElapsedMilliseconds < 4000; ++i) {
+            for (int i = 0; i < 10 && sw.ElapsedMilliseconds < 1500; ++i) {
                 buf_ = Subcommand(0x10, buf, 5, false);
                 if (buf_[15] == addr2 && buf_[16] == addr1) {
                     lastSpiReadOk = true;
                     break;
                 }
             }
-            if (!lastSpiReadOk) return Enumerable.Repeat((byte)0xFF, (int)len).ToArray(); // reads as "no data"
+            if (!lastSpiReadOk) { // reads as "no data"
+                if (++spiFailures == 2) form.AppendTextBox("Controller does not answer flash reads: using default calibration.\r\n");
+                return Enumerable.Repeat((byte)0xFF, (int)len).ToArray();
+            }
+            spiFailures = 0;
             Array.Copy(buf_, 20, read_buf, 0, len);
             if (print) PrintArray(read_buf, DebugType.COMMS, len);
             return read_buf;

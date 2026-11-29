@@ -19,6 +19,13 @@ Neu gegenüber der alten Version:
   kennt (sonst wären Spieler 5-8 unsichtbar). Einstellung: XboxPlayers in BetterJoyForCemu.exe.config.
   Benutzt du zusätzlich deinen echten "Xbox 360"-AliExpress-Controller, belegt der selbst einen der 4 Plätze:
   dann XboxPlayers auf 3 stellen.
+- Joy-Cons links/rechts sind standardmäßig EINZELNE Controller (jeder ein Spieler, quer gehalten). Zum Koppeln zu einem
+  Paar oder Trennen: im BetterJoy-Fenster auf das Symbol des Joy-Cons klicken. Immer automatisch koppeln:
+  AutoJoinJoycons=true in BetterJoyForCemu.exe.config.
+- Klon-Controller, die ihren Speicher nicht auslesen lassen, verbinden jetzt in wenigen Sekunden (vorher bis zu einer Minute).
+- Gyro kommt pro Controller, auch für einzelne Joy-Cons. Spieler-Nummer = LEDs am Controller.
+  In Eden: Server 127.0.0.1:26760 Pad 1-4 = Spieler 1-4, Server 127.0.0.1:26761 Pad 1-4 = Spieler 5-8.
+  Für einen einzelnen Joy-Con in Eden als Controller-Typ "Linker Joy-Con" bzw. "Rechter Joy-Con" wählen.
 - Die Capture-/Screenshot-Taste löst kein Windows-Bildschirmfoto mehr aus (unter "Remap" wieder belegbar).
   Achtung: Kopierst du eine alte "settings"-Datei aus deinem alten BetterJoy-Ordner hierher, gilt deren Belegung.
 - Home lange drücken schaltet den Controller nicht mehr aus (HomeLongPowerOff=false).
