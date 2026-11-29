@@ -35,8 +35,10 @@ namespace BetterJoyForCemu {
         public ConcurrentList<Joycon> j { get; private set; } // Array of all connected Joy-Cons
         static JoyconManager instance;
         
-        // Auto-reconnect feature
-        private BluetoothReconnect bluetoothReconnect;
+        // Remembers which player slot each controller (by MAC) had, so a controller that drops and comes back keeps its
+        // player number and lights. Purely local bookkeeping: nothing is changed in Windows or the Bluetooth stack.
+        private readonly ControllerSlots slots = new ControllerSlots(8);
+        private int scanning = 0; // the 2 s timer must not start a second scan while one is still initialising controllers
 
         public MainForm form;
 
@@ -57,10 +59,6 @@ namespace BetterJoyForCemu {
             controllerCheck.Elapsed += CheckForNewControllersTime;
             controllerCheck.Start();
             
-            // Initialize Bluetooth reconnect if enabled
-            if (Config.Value("AutoReconnect").ToLower() == "true") {
-                bluetoothReconnect = new BluetoothReconnect(this);
-            }
         }
 
         bool ControllerAlreadyAdded(string path) {
@@ -76,11 +74,6 @@ namespace BetterJoyForCemu {
                 if (joycon.state == Joycon.state_.DROPPED) {
                     if (joycon.other != null)
                         joycon.other.other = null; // The other of the other is the joycon itself
-
-                    // Register for auto-reconnect before detaching
-                    if (bluetoothReconnect != null) {
-                        bluetoothReconnect.RegisterController(joycon);
-                    }
 
                     joycon.Detach(true);
                     rem.Add(joycon);
@@ -105,9 +98,16 @@ namespace BetterJoyForCemu {
         }
 
         void CheckForNewControllersTime(Object source, ElapsedEventArgs e) {
-            CleanUp();
-            if (Config.IntValue("ProgressiveScan") == 1) {
-                CheckForNewControllers();
+            // System.Timers.Timer fires again while a slow scan (seven controllers, each a few subcommands) is still running;
+            // two scans at once opened the same controller twice and both copies then fought over it.
+            if (Interlocked.CompareExchange(ref scanning, 1, 0) != 0) return;
+            try {
+                CleanUp();
+                if (Config.IntValue("ProgressiveScan") == 1) {
+                    CheckForNewControllersLocked();
+                }
+            } finally {
+                Interlocked.Exchange(ref scanning, 0);
             }
         }
 
@@ -124,6 +124,15 @@ namespace BetterJoyForCemu {
         }
 
         public void CheckForNewControllers() {
+            while (Interlocked.CompareExchange(ref scanning, 1, 0) != 0) Thread.Sleep(50);
+            try {
+                CheckForNewControllersLocked();
+            } finally {
+                Interlocked.Exchange(ref scanning, 0);
+            }
+        }
+
+        private void CheckForNewControllersLocked() {
             // move all code for initializing devices here and well as the initial code from Start()
             bool isLeft = false;
             IntPtr ptr = HIDapi.hid_enumerate(0x0, 0x0);
@@ -212,7 +221,11 @@ namespace BetterJoyForCemu {
                     bool isPro = prod_id == product_pro;
                     bool isSnes = prod_id == product_snes;
                     bool is64 = prod_id == product_n64;
-                    j.Add(new Joycon(handle, EnableIMU, EnableLocalize & EnableIMU, 0.05f, isLeft, enumerate.path, enumerate.serial_number, j.Count, isPro, isSnes, is64,thirdParty != null));
+                    // Player slot: the one this controller had before if it is free, else the lowest free one. Using the list
+                    // length here gave two controllers the same number after one dropped.
+                    int padId = slots.Assign(enumerate.serial_number, j.Select(x => x.PadId));
+                    j.Add(new Joycon(handle, EnableIMU, EnableLocalize & EnableIMU, 0.05f, isLeft, enumerate.path, enumerate.serial_number, padId, isPro, isSnes, is64,thirdParty != null));
+                    form.AppendTextBox(string.Format("Controller is player {0}.\r\n", padId + 1));
 
                     foundNew = true;
                     j.Last().form = form;
@@ -263,11 +276,6 @@ namespace BetterJoyForCemu {
                         // could not parse mac address
                     }
                     j[j.Count - 1].PadMacAddress = new PhysicalAddress(mac);
-
-                    // Remove from auto-reconnect queue since we found it again
-                    if (bluetoothReconnect != null) {
-                        bluetoothReconnect.RemoveController(enumerate.serial_number);
-                    }
                 }
 
                 ptr = enumerate.next;
@@ -361,9 +369,6 @@ namespace BetterJoyForCemu {
                     v.out_ds4.Disconnect();
                 }
             }
-
-            // Shutdown auto-reconnect
-            bluetoothReconnect?.Shutdown();
 
             controllerCheck.Stop();
             HIDapi.hid_exit();

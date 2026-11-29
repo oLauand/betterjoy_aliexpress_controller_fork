@@ -263,22 +263,21 @@ namespace BetterJoyForCemu {
         public MainForm form;
 
         public byte LED { get; private set; } = 0x0;
-        public void SetLEDByPlayerNum(int id) {
-            if (id > 3) {
-                // No support for any higher than 3 (4 Joycons/Controllers supported in the application normally)
-                id = 3;
-            }
+        // Player lights as the Switch shows them; players 5-8 use the patterns of the Switch's 8-player mode.
+        private static readonly byte[] PlayerLedPattern = { 0x1, 0x2, 0x4, 0x8, 0x9, 0x5, 0xD, 0x6 };
+        public static byte LedForPlayer(int id, bool incremental) {
+            if (id < 0) id = 0;
+            if (id > 7) id = 7;
+            if (id <= 3 && incremental) return (byte)((0x1 << (id + 1)) - 1); // lights 1..n lit
+            return PlayerLedPattern[id];
+        }
 
-            if (ConfigurationManager.OpenExeConfiguration(ConfigurationUserLevel.None).AppSettings.Settings["UseIncrementalLights"].Value.ToLower() == "true") {
-                // Set all LEDs from 0 to the given id to lit
-                int ledId = id;
-                LED = 0x0;
-                do {
-                    LED |= (byte)(0x1 << ledId);
-                } while (--ledId >= 0);
-            } else {
-                LED = (byte)(0x1 << id);
-            }
+        public void SetLEDByPlayerNum(int id) {
+            bool incremental = false;
+            try {
+                incremental = ConfigurationManager.OpenExeConfiguration(ConfigurationUserLevel.None).AppSettings.Settings["UseIncrementalLights"]?.Value.ToLower() == "true";
+            } catch { }
+            LED = LedForPlayer(id, incremental);
 
             SetPlayerLED(LED);
         }
@@ -303,7 +302,7 @@ namespace BetterJoyForCemu {
             isLeft = left;
 
             PadId = id;
-            LED = (byte)(0x1 << PadId);
+            LED = LedForPlayer(PadId, false);
             this.isPro = isPro || isSnes || is64;
             this.isSnes = isSnes;
             this.is64 = is64;
@@ -550,6 +549,12 @@ namespace BetterJoyForCemu {
             state = state_.NOT_ATTACHED;
         }
 
+        // hidapi handles are not safe for concurrent use: the poll thread and a subcommand (LEDs, rumble setup, calibration)
+        // must not read or write at the same time, or they steal each other's reports and the controller looks dead.
+        private readonly object ioLock = new object();
+        private int ioWaiters = 0;
+        private long lastWriteTicks = Stopwatch.GetTimestamp();
+
         private byte ts_en;
         private int consecutiveReadFailures = 0;
         private const int MaxConsecutiveFailures = 50; // Allow more failures before dropping
@@ -557,8 +562,12 @@ namespace BetterJoyForCemu {
         private int ReceiveRaw() {
             if (handle == IntPtr.Zero) return -2;
             byte[] raw_buf = new byte[report_len];
-            // Increased timeout from 5ms to 100ms for Bluetooth stability
-            int ret = HIDapi.hid_read_timeout(handle, raw_buf, new UIntPtr(report_len), 100);
+            // Waits up to 20 ms for a report (controllers send one every ~15 ms); shorter than before so a waiting subcommand
+            // gets the device quickly, long enough not to spin the CPU with seven controllers.
+            int ret;
+            lock (ioLock) {
+                ret = HIDapi.hid_read_timeout(handle, raw_buf, new UIntPtr(report_len), 20);
+            }
 
             if (ret > 0) {
                 consecutiveReadFailures = 0; // Reset failure counter on success
@@ -737,7 +746,7 @@ namespace BetterJoyForCemu {
                 }
             }
 
-            if (ChangeOrientationDoubleClick && buttons_down[(int)Button.STICK] && lastDoubleClick != -1 && !isPro) {
+            if (ChangeOrientationDoubleClick && buttons_down[(int)Button.STICK] && lastDoubleClick != -1 && !isPro && PadId < form.con.Count) {
                 if ((buttons_down_timestamp[(int)Button.STICK] - lastDoubleClick) < 3000000) {
                     form.conBtnClick(form.con[PadId], EventArgs.Empty); // trigger connection button click
 
@@ -885,21 +894,27 @@ namespace BetterJoyForCemu {
         private void Poll() {
             stop_polling = false;
             int attempts = 0;
-            int idleCounter = 0;
-            const int KeepAliveInterval = 100; // Send keep-alive every 100 iterations (~1.5s)
-            
+            long keepAliveTicks = Stopwatch.Frequency; // a neutral rumble packet once a second when nothing else was sent
+
             while (!stop_polling & state > state_.NO_JOYCONS) {
+                if (Volatile.Read(ref ioWaiters) > 0) { // a subcommand is waiting for the device
+                    Thread.Sleep(1);
+                    continue;
+                }
                 if (rumble_obj.queue.Count > 0) {
                     SendRumble(rumble_obj.GetData());
-                    idleCounter = 0; // Reset idle counter on activity
+                } else if (Stopwatch.GetTimestamp() - Interlocked.Read(ref lastWriteTicks) > keepAliveTicks && state > state_.DROPPED) {
+                    // Cheap clones drop the link when the host never writes; a neutral rumble frame keeps it busy without vibrating.
+                    try {
+                        SendRumble(new byte[] { 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40 });
+                    } catch { }
                 }
-                
+
                 int a = ReceiveRaw();
 
                 if (a > 0 && state > state_.DROPPED) {
                     state = state_.IMU_DATA_OK;
                     attempts = 0;
-                    idleCounter = 0; // Reset idle counter on successful read
                 } else if (attempts > 240) {
                     state = state_.DROPPED;
                     form.AppendTextBox("Dropped.\r\n");
@@ -911,20 +926,7 @@ namespace BetterJoyForCemu {
                     Thread.Sleep((Int32)5);
                     ++attempts;
                 } else if (a == 0) {
-                    // The non-blocking read timed out. No need to sleep.
-                    // But send keep-alive if idle too long
-                    idleCounter++;
-                    if (idleCounter >= KeepAliveInterval) {
-                        // Send minimal rumble data as keep-alive (doesn't actually rumble)
-                        try {
-                            byte[] keepAlive = { 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40 };
-                            SendRumble(keepAlive);
-                            DebugPrint("Keep-alive sent", DebugType.COMMS);
-                        } catch {
-                            // Ignore keep-alive errors
-                        }
-                        idleCounter = 0;
-                    }
+                    // The read timed out: normal, no error.
                 }
             }
         }
@@ -1198,16 +1200,30 @@ namespace BetterJoyForCemu {
             Array.Copy(buf, 0, buf_, 2, 8);
             PrintArray(buf_, DebugType.RUMBLE, format: "Rumble data sent: {0:S}");
             
-            // Retry write on failure
-            int writeResult = HIDapi.hid_write(handle, buf_, new UIntPtr(report_len));
-            if (writeResult < 0) {
-                DebugPrint("Rumble write failed, retrying...", DebugType.COMMS);
-                System.Threading.Thread.Sleep(10);
-                HIDapi.hid_write(handle, buf_, new UIntPtr(report_len));
+            // Retry once on failure
+            lock (ioLock) {
+                int writeResult = HIDapi.hid_write(handle, buf_, new UIntPtr(report_len));
+                if (writeResult < 0) {
+                    DebugPrint("Rumble write failed, retrying...", DebugType.COMMS);
+                    Thread.Sleep(10);
+                    writeResult = HIDapi.hid_write(handle, buf_, new UIntPtr(report_len));
+                }
+                if (writeResult >= 0) Interlocked.Exchange(ref lastWriteTicks, Stopwatch.GetTimestamp());
             }
         }
 
         private byte[] Subcommand(byte sc, byte[] buf, uint len, bool print = true) {
+            Interlocked.Increment(ref ioWaiters);
+            try {
+                lock (ioLock) {
+                    return SubcommandLocked(sc, buf, len, print);
+                }
+            } finally {
+                Interlocked.Decrement(ref ioWaiters);
+            }
+        }
+
+        private byte[] SubcommandLocked(byte sc, byte[] buf, uint len, bool print) {
             byte[] buf_ = new byte[report_len];
             byte[] response = new byte[report_len];
             Array.Copy(default_buf, 0, buf_, 2, 8);
@@ -1218,43 +1234,36 @@ namespace BetterJoyForCemu {
             if (global_count == 0xf) global_count = 0;
             else ++global_count;
             if (print) { PrintArray(buf_, DebugType.COMMS, len, 11, "Subcommand 0x" + string.Format("{0:X2}", sc) + " sent. Data: 0x{0:S}"); };
-            
-            // Retry write with error checking
+
             int writeAttempts = 0;
             int writeResult = -1;
             while (writeAttempts < 3 && writeResult < 0) {
                 writeResult = HIDapi.hid_write(handle, buf_, new UIntPtr(len + 11));
                 if (writeResult < 0) {
                     DebugPrint($"Subcommand write attempt {writeAttempts + 1} failed", DebugType.COMMS);
-                    System.Threading.Thread.Sleep(20 * (writeAttempts + 1)); // Exponential backoff
+                    Thread.Sleep(20 * (writeAttempts + 1));
                 }
                 writeAttempts++;
             }
-            
             if (writeResult < 0) {
                 DebugPrint("Subcommand write failed after retries", DebugType.COMMS);
                 return response;
             }
-            
-            // Increased retries and timeout for Bluetooth stability
-            int tries = 0;
-            do {
-                int res = HIDapi.hid_read_timeout(handle, response, new UIntPtr(report_len), 200); // Increased from 100ms to 200ms
-                if (res < 1) {
-                    if (tries > 0 && tries % 5 == 0) {
-                        DebugPrint($"No response after {tries} tries, retrying...", DebugType.COMMS);
-                    }
-                } else if (print) { 
-                    PrintArray(response, DebugType.COMMS, report_len - 1, 1, "Response ID 0x" + string.Format("{0:X2}", response[0]) + ". Data: 0x{0:S}"); 
-                }
-                tries++;
-                
-                // Small delay between retries to avoid flooding
-                if (response[0] != 0x21 || response[14] != sc) {
-                    System.Threading.Thread.Sleep(10);
-                }
-            } while (tries < 20 && response[0] != 0x21 && response[14] != sc); // Increased from 10 to 20 tries
+            Interlocked.Exchange(ref lastWriteTicks, Stopwatch.GetTimestamp());
 
+            // Wait for the reply to *this* subcommand (report 0x21 echoing its id). Input reports (0x30) arrive in between
+            // and are skipped. Some clones echo a wrong id: after a few tries any 0x21 reply is accepted. At most ~1 s.
+            var sw = Stopwatch.StartNew();
+            int tries = 0;
+            while (sw.ElapsedMilliseconds < 1000) {
+                int res = HIDapi.hid_read_timeout(handle, response, new UIntPtr(report_len), 100);
+                tries++;
+                if (res < 1) continue;
+                if (print) {
+                    PrintArray(response, DebugType.COMMS, report_len - 1, 1, "Response ID 0x" + string.Format("{0:X2}", response[0]) + ". Data: 0x{0:S}");
+                }
+                if (response[0] == 0x21 && (response[14] == sc || tries > 8)) break;
+            }
             return response;
         }
 
