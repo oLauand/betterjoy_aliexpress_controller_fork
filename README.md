@@ -37,7 +37,8 @@ local multiplayer with **up to 8 controllers** (Pro Controllers, single Joy-Cons
 
 #### **Other**
 - **ViGEmBus installs itself**: if the driver is missing, BetterJoy offers to install the bundled installer (one Windows admin prompt).
-  If you skip it, the controllers still connect (gyro works), they just don't appear as Xbox/DS4 pads.
+  The driver is required for games to see your controllers. Clicked *No* by mistake? Just restart BetterJoy - it asks again on
+  every start until the driver is installed. (Without it, controllers still connect and gyro works, but they don't appear as Xbox/DS4 pads.)
 - **Capture button no longer sends PrintScreen** (it opened Windows' screenshot tool). Set it under *Remap* if you want it back.
 - **`build/build-linux.sh`** builds the exe without Visual Studio (Mono or the .NET SDK's compiler).
 

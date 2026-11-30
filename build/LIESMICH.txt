@@ -2,6 +2,7 @@ BetterJoy (Lauands Fork) - bis zu 8 Controller, stabile Verbindung, Gyro für al
 ==================================================================================
 Starten: BetterJoyForCemu.exe doppelklicken. Der ganze Ordner muss zusammenbleiben (die .exe braucht die .config,
 die DLLs und den Ordner x64). Fehlt der ViGEmBus-Treiber, fragt BetterJoy beim Start, ob er ihn installieren soll (einmal "Ja" und die Windows-Adminabfrage bestätigen).
+Aus Versehen "Nein" gedrückt? Kein Problem: BetterJoy schließen und neu starten, die Frage kommt bei jedem Start wieder, bis der Treiber installiert ist.
 Deine alte BetterJoy-Version vorher schließen (es darf nur eine laufen).
 
 Neu gegenüber der alten Version:

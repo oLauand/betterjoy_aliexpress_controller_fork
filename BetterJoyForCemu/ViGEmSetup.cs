@@ -20,10 +20,12 @@ namespace BetterJoyForCemu {
 
             DialogResult answer = MessageBox.Show(
                 "The ViGEmBus driver is not installed. BetterJoy needs it to show your controllers as Xbox 360 / DS4 controllers.\n\n" +
-                "Install it now? (Windows will ask for administrator permission.)",
+                "Without it your controllers will NOT work in games or emulators.\n\n" +
+                "Install it now? (Windows will ask for administrator permission.)\n\n" +
+                "If you click No, BetterJoy will ask again the next time you start it.",
                 "BetterJoy - driver missing", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (answer != DialogResult.Yes) {
-                form.console.AppendText("ViGEmBus not installed - controllers will not appear in games. Restart BetterJoy to install it.\r\n");
+                form.console.AppendText("ViGEmBus NOT installed - controllers will not work in games. Close and start BetterJoy again to install it.\r\n");
                 return null;
             }
 
