@@ -4,40 +4,58 @@
   <img src="title.png">
 </p>
 
-## ⚡ **Optimized for Cheap Bluetooth Controllers**
+## ⚡ **Optimized for Cheap Bluetooth Controllers and up to 8 Players**
 
-This fork specifically improves connection stability for **AliExpress fake Switch controllers** and other cheap Bluetooth controllers that frequently disconnect.
+This fork improves connection stability for **AliExpress fake Switch controllers** and other cheap Bluetooth controllers, and makes
+local multiplayer with **up to 8 controllers** (Pro Controllers, single Joy-Cons, clones) work, including **gyro for every player**.
 
-### 🚀 **Key Improvements**
+### 🆕 **v2: 8-player update** (November 2026)
 
-#### **1. Automatic Reconnection** 🔄
-- **Auto-reconnect** when controllers drop to "paired" status
-- Aggressive Bluetooth service restart to force reconnection
-- Up to 10 reconnection attempts with 2-second intervals
-- User prompt to press any button on the controller
+#### **Stable connections** 💪
+- **No more Bluetooth service restarts.** The old auto-reconnect restarted the Bluetooth service and toggled the adapter whenever one
+  controller dropped, which disconnected *all* other controllers. A dropped controller now simply rejoins (checked every second).
+- **One reader/writer per controller at a time**: the poll thread and subcommands no longer steal each other's reports.
+- **No double scans**: a slow connect can no longer start a second scan that opens the same controller twice.
+- **Subcommand replies are matched** to the command that was sent (more reliable connect and calibration).
+- **Keep-alive** once a second when nothing else was sent, so cheap controllers do not fall asleep.
+- **Home long-press no longer powers off** a controller (easy to hit by accident with many players).
 
-#### **2. Connection Stability** 💪
-- **100ms read timeout** (increased from 5ms) - Bluetooth-friendly
-- **200ms subcommand timeout** (increased from 100ms)
-- **Retry logic with exponential backoff** for all HID operations
-- **Write error detection** with automatic retry (up to 3 attempts)
-- **Failure tolerance**: Allows 50 consecutive read failures before dropping
-- **20 subcommand retries** (increased from 10)
+#### **Up to 8 controllers** 🎮
+- **Fixed player slots 1-8**: every controller keeps its player number (and LEDs) after a drop; no duplicate player numbers.
+- **Player LEDs 5-8** use the Switch's 8-player patterns.
+- **Joy-Cons are single controllers by default** (each its own player, held sideways). Click a Joy-Con's icon to join/split a pair,
+  or set `AutoJoinJoycons` to `true`.
+- **Xbox 360 for players 1-4, DualShock 4 beyond**: Windows' XInput only sees 4 Xbox controllers *in total*, so a 5th Xbox pad would be
+  invisible. Change the split with `XboxPlayers` (use `3` if you also plug in a real Xbox-mode controller).
 
-#### **3. Keep-Alive Mechanism** 💓
-- Automatic keep-alive packets every ~1.5 seconds during idle
-- Prevents controllers from entering power-saving sleep mode
-- Minimal rumble data (no vibration)
+#### **Gyro for everyone** 🌀
+- **Second motion server**: the DSU/cemuhook protocol has only 4 slots per server, so players 1-4 use `127.0.0.1:26760` and
+  players 5-8 use `127.0.0.1:26761`. Add both servers in your emulator (Eden/yuzu: motion settings, CemuhookUDP).
+- **Clones without valid calibration** get the values of a genuine controller (before: dead or jumping gyro, stuck sticks).
+- **Clones that never answer flash reads connect in seconds** (before: up to a minute).
 
-#### **4. USB Initialization** 🔌
-- **200ms timeouts** for all USB handshakes (increased from 100ms)
-- More reliable initial connection
+#### **Other**
+- **Capture button no longer sends PrintScreen** (it opened Windows' screenshot tool). Set it under *Remap* if you want it back.
+- **`build/build-linux.sh`** builds the exe without Visual Studio (Mono or the .NET SDK's compiler).
 
-### ⚙️ Configuration
+### ⚙️ Configuration (`BetterJoyForCemu.exe.config`)
 
-Auto-reconnect is **enabled by default**. To disable it:
-1. Open `BetterJoyForCemu.exe.config`
-2. Change `<add key="AutoReconnect" value="true" />` to `false`
+| Setting | Default | Meaning |
+|---|---|---|
+| `XboxPlayers` | `4` | first N players are Xbox 360, the rest DualShock 4 |
+| `AutoJoinJoycons` | `false` | join left + right Joy-Con automatically |
+| `HomeLongPowerOff` | `false` | holding Home 2 s powers the controller off |
+| `Port` | `26760` | motion server for players 1-4; `Port + 1` serves players 5-8 |
+
+### 📡 Tips for many Bluetooth controllers
+- Most PC Bluetooth adapters handle about **7 controllers** at most, cheap ones fewer. If it still drops with many players,
+  connect some controllers by **USB cable**.
+- Controllers that present themselves as **Xbox 360** (some AliExpress pads have an Xbox mode) bypass BetterJoy and have **no gyro**.
+  Many can be switched to *Switch mode* with a button combo at power-on (see the controller's manual).
+
+### ⚠️ Status
+Tested with unit tests (player slots, LEDs) only. Not yet tested on Windows with physical controllers - please report issues
+with the text from the BetterJoy window.
 
 ---
 
@@ -86,17 +104,10 @@ If you have **cheap AliExpress/fake controllers** that:
 
 * As of version 3, you can use the pro controller and Joycons as normal xbox controllers on your PC - try it with Steam!
 
-## 🔧 Troubleshooting Auto-Reconnect
-
-If your controller disconnects:
-1. **Wait for the prompt**: "WICHTIG: Drücke eine beliebige Taste am Controller!"
-2. **Press any button** on the disconnected controller (A, B, Home, Sync)
-3. BetterJoy will automatically restart the Bluetooth service
-4. Wait ~10 seconds for reconnection
-
-If reconnection fails after 10 attempts:
-- Press and hold the **SYNC button** for 3 seconds
-- Manually reconnect via Windows Bluetooth settings
+## 🔧 If a controller disconnects
+1. Press any button on it: it rejoins as the **same player** within about a second.
+2. If it does not come back, press and hold its **SYNC** button for 3 seconds, or reconnect it in the Windows Bluetooth settings.
+3. Still dropping? Copy the text from the BetterJoy window into an issue.
 
 # More Info
 Check out the [original wiki](https://github.com/Davidobot/BetterJoy/wiki)! There, you'll find all sorts of goodness such as the changelog, description of app settings, the FAQ and Problems page, and info on how to make BetterJoy work with Steam *better*.
@@ -149,27 +160,18 @@ Check out the [original wiki](https://github.com/Davidobot/BetterJoy/wiki)! Ther
 
 ## Changes Made in This Fork
 
-### BluetoothReconnect.cs (NEW)
-- Automatic reconnection system
-- Bluetooth service restart via PowerShell
-- Adapter toggling for complete reset
-- Queue management for dropped controllers
+### v2 (8-player update)
+- `ControllerSlots.cs` (new): stable, unique player slots per controller serial (MAC); replaces `BluetoothReconnect.cs` (removed).
+- `Joycon.cs`: per-device I/O lock (poll vs. subcommands), subcommand reply matching (0.6 s budget), time-based keep-alive,
+  bounded flash reads with calibration fallback (`SanitizeCalibration`), LEDs for players 5-8, Xbox/DS4 split by `XboxPlayers`.
+- `Program.cs`: non-reentrant controller scan (1 s), slot assignment, optional Joy-Con auto-join, second motion server.
+- `UpdServer.cs`: serves 4 slots from a first player id; port list answers the requested slot.
+- `Config.cs`: Capture button unmapped by default.
+- `App.config`: `XboxPlayers`, `AutoJoinJoycons`; `HomeLongPowerOff` off; `AutoReconnect` removed.
 
-### Joycon.cs
-- `ReceiveRaw()`: Timeout 5ms → 100ms
-- `Subcommand()`: Timeout 100ms → 200ms, retries 10 → 20
-- `SendRumble()`: Added write error detection and retry
-- `Poll()`: Added keep-alive mechanism (every 100 iterations)
-- Consecutive failure counter (max 50 before drop)
-- Exponential backoff for write operations
-
-### Program.cs
-- Integration with BluetoothReconnect
-- Controller registration on drop
-- Automatic removal from queue on reconnect
-
-### App.config
-- New `AutoReconnect` setting (default: true)
+### v1
+- Longer read/subcommand timeouts, write retries, failure tolerance, keep-alive, USB init timeouts, Bluetooth auto-reconnect
+  (removed in v2, see above).
 
 ## Requirements
 - .NET Framework 4.8
