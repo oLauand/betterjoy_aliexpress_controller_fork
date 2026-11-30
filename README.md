@@ -23,6 +23,7 @@ local multiplayer with **up to 8 controllers** (Pro Controllers, single Joy-Cons
 #### **Up to 8 controllers** 🎮
 - **Fixed player slots 1-8**: every controller keeps its player number (and LEDs) after a drop; no duplicate player numbers.
 - **Player LEDs 5-8** use the Switch's 8-player patterns.
+- **8 controller icons** in the window (second row for players 5-8); each controller gets the icon of its player number.
 - **Joy-Cons are single controllers by default** (each its own player, held sideways). Click a Joy-Con's icon to join/split a pair,
   or set `AutoJoinJoycons` to `true`.
 - **Xbox 360 for players 1-4, DualShock 4 beyond**: Windows' XInput only sees 4 Xbox controllers *in total*, so a 5th Xbox pad would be
@@ -35,6 +36,8 @@ local multiplayer with **up to 8 controllers** (Pro Controllers, single Joy-Cons
 - **Clones that never answer flash reads connect in seconds** (before: up to a minute).
 
 #### **Other**
+- **ViGEmBus installs itself**: if the driver is missing, BetterJoy offers to install the bundled installer (one Windows admin prompt).
+  If you skip it, the controllers still connect (gyro works), they just don't appear as Xbox/DS4 pads.
 - **Capture button no longer sends PrintScreen** (it opened Windows' screenshot tool). Set it under *Remap* if you want it back.
 - **`build/build-linux.sh`** builds the exe without Visual Studio (Mono or the .NET SDK's compiler).
 

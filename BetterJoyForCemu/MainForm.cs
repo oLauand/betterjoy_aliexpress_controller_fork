@@ -46,6 +46,7 @@ namespace BetterJoyForCemu {
 
             con = new List<Button> { con1, con2, con3, con4 };
             loc = new List<Button> { loc1, loc2, loc3, loc4 };
+            AddPlayerRow(); // icons for players 5-8
 
             //list all options
             string[] myConfigs = ConfigurationManager.AppSettings.AllKeys;
@@ -65,6 +66,42 @@ namespace BetterJoyForCemu {
                 childControl.MouseClick += cbBox_Changed;
                 settingsTable.Controls.Add(childControl, 1, i);
             }
+        }
+
+        // Second row of controller icons (players 5-8). Built in code so the designer file stays as upstream.
+        private void AddPlayerRow() {
+            const int dy = 82;
+            foreach (Control c in Controls)
+                if (c != conCntrls && c != rightPanel && c != foldLbl && c.Top >= conCntrls.Bottom)
+                    c.Top += dy;
+            foldLbl.Height += dy;
+            rightPanel.Height += dy;
+
+            for (int i = 0; i < 4; i++) {
+                Button c = new Button {
+                    BackgroundImage = Properties.Resources.cross,
+                    BackgroundImageLayout = ImageLayout.Stretch,
+                    Enabled = false,
+                    Location = new Point(con[i].Left, con[i].Top + dy),
+                    Size = con[i].Size,
+                    TabStop = false,
+                    UseVisualStyleBackColor = true,
+                    Name = "con" + (i + 5)
+                };
+                Button l = new Button {
+                    Location = new Point(loc[i].Left, loc[i].Top + dy),
+                    Size = loc[i].Size,
+                    Text = "Locate",
+                    UseVisualStyleBackColor = true,
+                    Name = "loc" + (i + 5)
+                };
+                btnTip.SetToolTip(c, "Player " + (i + 5) + " - click on Joycons to join/split them");
+                conCntrls.Controls.Add(c);
+                conCntrls.Controls.Add(l);
+                con.Add(c);
+                loc.Add(l);
+            }
+            conCntrls.Height += dy;
         }
 
         private void HideToTray() {
@@ -260,6 +297,8 @@ namespace BetterJoyForCemu {
         }
 
         void ReenableViGEm(Joycon v) {
+            if (Program.emClient == null)
+                return;
             if (showAsXInput && v.out_xbox == null) {
                 v.out_xbox = new Controller.OutputControllerXbox360();
 

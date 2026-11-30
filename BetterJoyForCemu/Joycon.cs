@@ -322,6 +322,11 @@ namespace BetterJoyForCemu {
                 showAsDS4 = true;
             }
 
+            if (Program.emClient == null) { // ViGEmBus missing: no virtual pad, but gyro server and the rest keep working
+                showAsXInput = false;
+                showAsDS4 = false;
+            }
+
             if (showAsXInput) {
                 out_xbox = new OutputControllerXbox360();
                 if (toRumble)

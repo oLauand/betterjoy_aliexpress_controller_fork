@@ -230,10 +230,13 @@ namespace BetterJoyForCemu {
                     foundNew = true;
                     j.Last().form = form;
 
-                    if (j.Count < 5) {
+                    {
+                        // Prefer the icon of the controller's own player slot, else the first free one.
+                        int slotBtn = (padId < form.con.Count && !form.con[padId].Enabled) ? padId : -1;
                         int ii = -1;
                         foreach (Button v in form.con) {
                             ii++;
+                            if (slotBtn >= 0 && ii != slotBtn) continue;
                             if (!v.Enabled) {
                                 System.Drawing.Bitmap temp;
                                 switch (prod_id) {
@@ -443,7 +446,7 @@ namespace BetterJoyForCemu {
                 try {
                     emClient = new ViGEmClient(); // Manages emulated XInput
                 } catch (Nefarius.ViGEm.Client.Exceptions.VigemBusNotFoundException) {
-                    form.console.AppendText("Could not start VigemBus. Make sure drivers are installed correctly.\r\n");
+                    emClient = ViGEmSetup.InstallAndConnect(form);
                 }
             }
 
